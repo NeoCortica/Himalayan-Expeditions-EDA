@@ -1,0 +1,112 @@
+---
+title: "Final project DPSZ21-KVAN-107 Ternei Zsolt QUCJ45"
+format: html
+---
+Reading the data and assigning them as suggested bz the tidy tuesday project page
+```{r} 
+exped_tidy <- readr::read_csv('https://raw.githubusercontent.com/rfordatascience/tidytuesday/main/data/2025/2025-01-21/exped_tidy.csv')
+peaks_tidy <- readr::read_csv('https://raw.githubusercontent.com/rfordatascience/tidytuesday/main/data/2025/2025-01-21/peaks_tidy.csv')
+```
+
+## Realizing that no libraries were loaded after repeatedly failing to glimpse
+
+```{r}
+library(tidytuesdayR)
+library(ggplot2)
+library(dplyr)
+```
+
+## Viewing the data and getting a sense of things
+
+```{r}
+View(exped_tidy)
+View(peaks_tidy)
+skimr::skim(exped_tidy) #úgy tűnik nincs missing PEAKID,EXPID, így akkor talán megnézhetjük mit másznak meg leggyakrabban
+ 
+```
+
+## Peak attempts by popularity (min. 10 attempts to qualify)
+```{r}
+exped_tidy %>%
+  count(PEAKID, sort = TRUE) %>%
+  filter(n >= 10) %>% #enélkül nagyon crowded plotunk lesz és nem olvasható ki belőle kb semmi. Csak a 10 vagy 10 fölötti attempteket nézzük meg
+  ggplot(aes(x = reorder(PEAKID, n), y = n)) +
+  geom_col() +
+  labs(
+    x = "Peak ID",
+    y = "Number of attempts",
+    title = "Attempts by Peak"
+  )
+```
+
+## Peaks causing the most expedition member deaths
+```{r}
+mdeaths_by_peak <- exped_tidy %>%
+    group_by(PEAKID) %>%
+    summarise(total_deaths = sum(MDEATHS, na.rm = TRUE)) %>%
+    arrange(desc(total_deaths))%>%
+    filter(total_deaths > 0) #getting rid of the tail
+
+ggplot(mdeaths_by_peak, aes(x = reorder(PEAKID, total_deaths), y = total_deaths)) +
+  geom_col() +
+  labs(
+    x = "Peak ID",
+    y = "Total deaths",
+    title = "Total expedition member deaths by peak"
+  )
+```
+
+Since Everest seems to be both the most popular peak and the peak on which most deaths occur, a practical research application would be to try and minimize the number of deaths that occur. We will create some models and test our hypotheses. 1: Using oxygen reduces the deathtoll; 2: The number of porters positively affects the survivability of the expedition members
+
+## 1.Check whether oxygen use reduces deaths on Everest
+```{r}
+#so first we will select only the data rows in which PEAKID is Ever and assign these to an object
+everest_attempts <- exped_tidy %>%
+  filter(PEAKID == "EVER")
+#now we group by whether oxygen was used and check how it impacts member deaths
+everest_attempts %>%
+  group_by(O2USED) %>%
+  summarise(
+    mean_mdeaths = mean(MDEATHS),
+    total_mdeaths = sum(MDEATHS),
+    n = n()
+  )
+  
+```
+
+Surprsingly, it seems that on Everest,the teams that didn't use oxygen suffered no casualties among the expedition members. This can be attributed to the expertise of the teams, as it is highly likely that the teams that were attempting to summit without oxygen consisted of experienced climbers, while the teams that relied on oxygen could have a mix of less experienced individuals. So it seems that in the timeframe that the data cover, on the expeditions that traget Everest, the use of oxygen is not inversely correlated with mortality. Unfortunately o2 use is coded as a boolean in the data, so we only have true or false values. It would've been interesting to see whether we can find some interaction between the amount of oxygen consumed and mortality(e.g. higher amount of oxygen used indicates a novice or less fit team, thus mortality will be higher etc.)
+
+
+
+## The effect of hired personnel on deathtoll. 
+Here I would expect a negative correlation up until a certain point, the higher the number of hired personnel the lower the number of expedition member deaths, however this could also lead to overcrowding and to supply problems, so it will be interesting to see
+```{r}
+lm_mdeaths_hired <- lm(MDEATHS ~ TOTHIRED, data = everest_attempts)
+summary(lm_mdeaths_hired)
+
+ggplot(everest_attempts, aes(x = TOTHIRED, y = MDEATHS)) +
+  geom_point(alpha = 0.4) +
+  geom_smooth(method = "lm", se = TRUE) +
+  labs(
+    x = "Total hired personnel",
+    y = "Member deaths",
+    title = "Effect of hired personnel on member deaths"
+  )
+```
+
+We can see that that our model prerdicts that the total number of hired personnel slightly increases the likelihood of member deaths. My initial assumption was that more hired personnel could aid with fixing ropes, carrying equipment, caring for expedition memembers etc., but I didn't factor in the fact that more hired personnel likely means a larger expedition group too, so by having more expedition members the likelihood of some of them perishing has to be factored in. We can see that we have a significant outlier in our data based on both the plot and the max residual value of 3.59, an expedition that had 4 member deaths. By excluding them our model could become more accurate. Then again, by looking at the R values, it seems that our predictor (TOTHIRED) only explains about 5% of the variance seen in our outcome variable MDEATHS. Seeing that our residuals are negative in at least the 3 quartiles of the model, it also looks like our model is overprediciting or exaggerating the number of deaths. Since this model only predicted about 5% of the variance in MDEATHS, I'd like to branch out to include more predictors, in the hopes of getting a more complete picture.
+
+## Death prediction GLM: 
+
+Since we have few expeditions which resulted in member deaths, we will look only into whether deaths occured or not, not trying to predict the number of deaths, and we will try to see what variables might have an effect on deaths. We will not look at season since all attempts from the dataset are from Spring for Everest. We will check days to summit, and wether the team followed the standard route above 8k or not. Oxygen use will also not be taken into account based on our previous analysis.
+```{r}
+everest_attempts <- everest_attempts %>%
+    dplyr::mutate(DEATH = MDEATHS > 0) # Since we look at whether deaths occur or not, we take the MDEATHS and convert them into logical values True or False
+
+absolute_death <- glm(DEATH ~ SMTDAYS + STDRTE, family = binomial(), data = everest_attempts)
+
+summary(absolute_death)
+exp(coef(absolute_death))
+```
+
+This output is unfortuantely just as suboptimal as the temperatures on the mountain. I've backed myself into a corner by trying to create models specifically for Everest. It seems we have too few data to be able to create a linear model, which is a good thing, since it means that deaths don't occur very often (at least in the dataset). In the case of this dataset, perhaps descriptives would've been more interesting. The tidy tueday page even warns about trying to make assumpitons based on these data. In any case, we are getting this onto GitHub and over to you. Cheers! 
